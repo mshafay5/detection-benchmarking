@@ -85,3 +85,13 @@ def test_bad_datasets_are_rejected(tmp_path):
 
 def test_label_path_changes_last_images_folder():
     assert label_path("/images/set/images/a.b.jpg") == Path("/images/set/labels/a.b.txt")
+
+
+def test_resampled_score_matches_scoring_the_repeated_images():
+    from intervals import scorer
+    preds = {0: [(0, 0, 50, 50, .9, 0), (60, 0, 90, 30, .85, 0), (50, 50, 100, 100, .8, 1)], 1: [(0, 0, 60, 100, .7, 0)]}
+    s = scorer(REC, preds, 2, 0.0)
+    for pick in ([0, 0, 1], [1, 0, 1, 1]):
+        rec = [dict(REC[k], id=i) for i, k in enumerate(pick)]
+        want = m.average_precision(rec, {i: preds[k] for i, k in enumerate(pick)}, 2)
+        assert s(np.array(pick)) == pytest.approx((want["AP50"], want["AP"]))

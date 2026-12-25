@@ -62,6 +62,17 @@ EXIF rotation is applied for every framework. An image listed in two splits is a
 `--groups name=0,0,1` also scores merged classes, with one group number per class. Overlapping duplicates within a group are removed first.
 This separates finding an object from naming its class.
 
+### Confidence intervals
+
+Seeds show how much training varies, not how much the scores depend on a small test set. `intervals.py` estimates the second from the saved
+predictions, without retraining. It resamples images in groups, such as photo bursts or plants, given in a CSV with one row per image:
+
+```bash
+python intervals.py runs/mydata --clusters images.csv --image-column file_name --cluster-column capture_group
+```
+
+The result is written to `intervals.csv`. With few groups the intervals are approximate.
+
 ## Output
 
 `runs/<name>/<model>/seed<k>/` holds `result.json` (settings, package versions, all metrics), `predictions.npz`, the training log and the best weights.
