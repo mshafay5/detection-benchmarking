@@ -1,281 +1,81 @@
 # Detection Benchmarking
 
-A lightweight object detection benchmarking runner for YOLO-family models and RT-DETR models on YOLO-format datasets.
+Train and compare object detectors from different frameworks on a YOLO-format dataset, with one protocol and one scoring method.
 
-This repository is designed to make detection benchmarking simple and reproducible: provide a dataset YAML, choose the models to evaluate, train each model under the same settings, and export comparable validation metrics.
+| Family | Models | Framework |
+|---|---|---|
+| Faster R-CNN | R50-FPN v2 | torchvision |
+| YOLO11, YOLO12, YOLO26 | n, s, m, l, x | Ultralytics |
+| RT-DETR | R18, R34, R50, R101 | Hugging Face transformers |
+| RT-DETRv2 | R18, R50, R101 | Hugging Face transformers |
+| D-FINE | S, M, L | Hugging Face transformers |
+| RF-DETR | S, M | Hugging Face transformers |
 
-## Purpose
-
-The goal of this project is to benchmark different object detection algorithms under a consistent training and validation setup.
-
-The benchmark records the following metrics for each model:
-
-| Model | mAP@50 | mAP@50-95 | Precision | Recall |
-| ----- | -----: | --------: | --------: | -----: |
-
-The repository currently focuses on YOLO and RT-DETR models, but it is intended to grow over time as more detection algorithms are added.
-
-## Features
-
-* Supports YOLO-format datasets.
-* Trains YOLO and RT-DETR models using Ultralytics.
-* Runs validation after training.
-* Records:
-
-  * `mAP@50`
-  * `mAP@50-95`
-  * Precision
-  * Recall
-* Saves each model run separately under `benchmark_runs/`.
-* Exports summary results to:
-
-  * `benchmark_results.csv`
-  * `benchmark_results.xlsx` when `pandas` and `openpyxl` are installed
-* Supports resuming interrupted training from `weights/last.pt`.
-* Allows benchmarking all default models or a selected subset.
-* Keeps datasets, model weights, logs, and training outputs out of Git.
-
-## Repository Structure
-
-```text
-detection-benchmarking/
-├── yolo_benchmark_models.py       # Main benchmarking script for yolo models
-├── rtdetr_benchmark.py       # Main benchmarking script for RT-DETR models (huggingface)
-├── data.example.yaml         # Example YOLO dataset YAML
-├── requirements.txt          # Python dependencies
-├── README.md                 # Project overview and usage
-├── README_BENCHMARK.md       # Detailed benchmark instructions
-└── .gitignore                # Excludes datasets, weights, runs, and logs
-```
+By default one mid-sized model per family is trained (`python benchmark.py --list` shows the names).
 
 ## Setup
 
-Use Python 3.10 or newer.
-
-Clone the repository:
+Python 3.10 or newer and an NVIDIA GPU. Install [PyTorch](https://pytorch.org/get-started/locally/) for your CUDA version first, then:
 
 ```bash
-git clone git@github.com:mshafay5/detection-benchmarking.git
+git clone https://github.com/mshafay5/detection-benchmarking.git
 cd detection-benchmarking
-```
-
-Create and activate a virtual environment:
-
-```bash
-python -m venv .venv
-source .venv/bin/activate
-```
-
-Install dependencies:
-
-```bash
 pip install -r requirements.txt
+python -m pytest -q
 ```
 
-For GPU training, make sure your PyTorch installation matches your CUDA version. You can check whether PyTorch detects your GPU with:
+## Run
 
 ```bash
-python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'No GPU detected')"
+python benchmark.py --data /path/to/data.yaml --out runs/mydata --dry-run   # check the dataset
+python benchmark.py --data /path/to/data.yaml --out runs/mydata --epochs 2 --seeds 0 --models YOLO26m   # quick test, use another --out
+python benchmark.py --data /path/to/data.yaml --out runs/mydata             # full benchmark
+python summarize.py runs/mydata                                             # mean ± standard deviation over seeds
 ```
 
-## Dataset Format
+With several GPUs, start one process per GPU with the same arguments and a different `--gpu`; they share the work.
+Finished runs are skipped, so an interrupted benchmark can be restarted. A run that was interrupted starts again from its first epoch.
+Changing the data or settings in an existing `--out` folder stops with an error, unless `--force` is given to retrain.
 
-The dataset must be in YOLO format.
+Large photos make loading slow. `python resize_dataset.py data.yaml datasets/small` makes a copy with a longest side of 1,280 pixels.
 
-A typical dataset structure looks like this:
+## Dataset
 
-```text
-dataset/
-├── train/
-│   ├── images/
-│   └── labels/
-├── valid/
-│   ├── images/
-│   └── labels/
-├── test/
-│   ├── images/
-│   └── labels/
-└── data.yaml
-```
+The YAML needs `train`, `val`, `test` and `names`. See `data.example.yaml`. Each split can be a folder, a list of folders, or a text file of
+image paths. Labels are found by replacing the last `images` folder in the path with `labels`. Images without objects need an empty label file.
+EXIF rotation is applied for every framework. An image listed in two splits is an error.
 
-A typical YOLO `data.yaml` file looks like this:
+## Protocol
 
-```yaml
-path: /absolute/path/to/dataset
-train: train/images
-val: valid/images
-test: test/images
+- All models start from COCO-pretrained weights and train for the same number of epochs (60 by default), with three seeds.
+- The epoch with the best validation AP is kept. **All reported numbers are on the test split**, which is never used for a decision.
+- AP is computed with pycocotools from the same prediction format for every model, with up to 100 detections per image.
+- Precision and recall are at IoU 0.50, pooled over classes, at the score threshold with the best F1 on validation.
+- Input is 640 pixels, except RF-DETR (576 for M, 512 for S), which keeps its native size. YOLO and Faster R-CNN keep the image shape;
+  the DETR models stretch it to a square, as in their reference code.
+- Optimiser and augmentation follow each family's usual recipe: Ultralytics defaults for YOLO; AdamW (1e-4, backbone 1e-5) for the DETR models;
+  SGD (0.01) for Faster R-CNN. Nothing is tuned per dataset, so small differences between families should not be over-read.
 
-nc: 1
-names:
-  - class_name
-```
+### Options for partly labelled data
 
-You can copy the example file and edit it:
+`--ignore-below 0.05` ignores unmatched predictions that cover less than 5% of the image, for datasets in which small objects were not labelled.
+`--groups name=0,0,1` also scores merged classes, with one group number per class. Overlapping duplicates within a group are removed first.
+This separates finding an object from naming its class.
 
-```bash
-cp data.example.yaml data.yaml
-```
+## Output
 
-Then update the dataset path and class names inside `data.yaml`.
+`runs/<name>/<model>/seed<k>/` holds `result.json` (settings, package versions, all metrics), `predictions.npz`, the training log and the best weights.
+`summary.csv` and `summary.md` are written by `summarize.py`.
 
-## Dry Run
+Usage reporting and experiment loggers of the frameworks are switched off. Only pretrained weights are downloaded.
+Datasets, weights and runs are ignored by Git.
 
-Before starting any training, run a dry run to check the configuration:
+## Adding a model
 
-```bash
-python benchmark_models.py --data /path/to/data.yaml --dry-run
-```
+Add one line to `detbench/models.py` for another Ultralytics or transformers checkpoint. A new framework needs a module with a `run` function;
+`detbench/tv.py` is the shortest example.
 
-This helps confirm that the dataset YAML and model list are configured correctly.
+## Changes from the first version
 
-## Run a Full Benchmark
-
-Run the default benchmark:
-
-```bash
-python yolo_benchmark_models.py --data /path/to/data.yaml
-```
-
-By default, the script is designed for benchmark training and validation across the configured model list.
-
-## Common Options
-
-Run with custom epochs, image size, and batch size:
-
-```bash
-python yolo_benchmark_models.py --data /path/to/data.yaml --epochs 100 --imgsz 640 --batch 8
-```
-
-Run only selected models:
-
-```bash
-python yolo_benchmark_models.py --data /path/to/data.yaml --models YOLOv11m
-```
-
-Train from scratch instead of pretrained weights:
-
-```bash
-python yolo_benchmark_models.py --data /path/to/data.yaml --init scratch
-```
-
-Disable resume behavior:
-
-```bash
-python yolo_benchmark_models.py --data /path/to/data.yaml --no-resume
-```
-
-Force rerun even if previous results exist:
-
-```bash
-python yolo_benchmark_models.py --data /path/to/data.yaml --force
-```
-
-## Default Models
-
-The default model list is defined in `DEFAULT_MODELS` inside `benchmark_models.py`.
-
-Current default model groups include:
-
-### YOLOv11
-
-* `yolo11x.pt`
-* `yolo11l.pt`
-* `yolo11m.pt`
-
-### YOLOv12
-
-* `yolo12x.pt`
-* `yolo12l.pt`
-* `yolo12m.pt`
-
-### YOLOv26
-
-* `yolo26x.pt`
-* `yolo26l.pt`
-* `yolo26m.pt`
-
-
-Additional detection models can be added by creating new `ModelSpec` entries in `yolo_benchmark_models.py`.
-
-## Output Files
-
-Training and validation outputs are saved locally.
-
-```text
-benchmark_runs/
-benchmark_results.csv
-benchmark_results.xlsx
-```
-
-Each model gets its own run directory under `benchmark_runs/`.
-
-The summary table includes:
-
-| Column      | Description                                           |
-| ----------- | ----------------------------------------------------- |
-| `Model`     | Model name or label                                   |
-| `mAP@50`    | Mean average precision at IoU 0.50                    |
-| `mAP@50-95` | Mean average precision averaged from IoU 0.50 to 0.95 |
-| `Precision` | Validation precision                                  |
-| `Recall`    | Validation recall                                     |
-
-## Git Ignore Policy
-
-Generated files are ignored by Git to keep the repository lightweight.
-
-Ignored items include:
-
-```text
-benchmark_runs/
-benchmark_results.csv
-benchmark_results.xlsx
-*.pt
-*.pth
-*.onnx
-*.engine
-*.log
-*.zip
-datasets/
-data/
-```
-
-Do not commit datasets, trained weights, or large benchmark outputs directly to this repository.
-
-## Recommended Workflow
-
-1. Add or update benchmark code.
-2. Run a dry run.
-3. Run a small smoke test with one model and one epoch.
-4. Run the full benchmark.
-5. Review `benchmark_results.csv`.
-6. Commit only code, configuration examples, and documentation.
-
-Example Git workflow:
-
-```bash
-git status
-git add README.md benchmark_models.py README_BENCHMARK.md requirements.txt data.example.yaml .gitignore
-git commit -m "Update benchmark documentation"
-git push
-```
-
-## Roadmap
-
-Planned improvements:
-
-* Add more detection algorithms.
-* Add configurable experiment profiles.
-* Add automatic plotting of benchmark results.
-* Add support for exporting results to publication-ready tables.
-* Add hardware and runtime logging.
-* Add optional test-set evaluation.
-* Add better support for non-Ultralytics detectors.
-
-## Repository
-
-GitHub:
-
-```text
-https://github.com/mshafay5/detection-benchmarking
-```
+The separate YOLO and RT-DETR scripts were replaced. Results from them are not comparable with results from this version:
+they reported validation scores, used two different AP implementations, and kept the best YOLO epoch but the last RT-DETR epoch.

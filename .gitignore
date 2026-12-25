@@ -26,6 +26,7 @@ benchmark_results.csv
 benchmark_results.xlsx
 benchmark_run.log
 benchmark_run.pid
+runs*
 runs/
 wandb/
 

@@ -1,7 +1,6 @@
-path: /absolute/path/to/your/yolo_dataset
-train: train/images
+path: /absolute/path/to/dataset   # or relative to this file
+train: train/images               # a folder, a list of folders, or a .txt list of image paths
 val: valid/images
 test: test/images
-
-nc: 1
-names: ["class_name"]
+names:
+  0: class_name
